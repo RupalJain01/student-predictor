@@ -1,0 +1,33 @@
+{
+  "regression_best": "Linear Regression",
+  "regression": {
+    "Baseline (always predict the average)": {
+      "mae": 10.04,
+      "r2": -0.022
+    },
+    "Linear Regression": {
+      "mae": 3.19,
+      "r2": 0.901
+    },
+    "Random Forest": {
+      "mae": 4.09,
+      "r2": 0.84
+    }
+  },
+  "classification_best": "Logistic Regression",
+  "classification": {
+    "Logistic Regression": {
+      "accuracy": 0.917,
+      "fail_precision": 0.81,
+      "fail_recall": 0.944,
+      "fail_f1": 0.872
+    },
+    "Random Forest": {
+      "accuracy": 0.908,
+      "fail_precision": 0.838,
+      "fail_recall": 0.861,
+      "fail_f1": 0.849
+    }
+  },
+  "majority_baseline_accuracy": 0.7
+}

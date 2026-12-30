@@ -26,8 +26,7 @@ score = (
     + rng.normal(0, 4, n)
 )
 df["final_score"] = score.clip(0, 100).round(1)
-df["passed"] = (df["final_score"] >= 40).astype(int)
-
+df["passed"] = (df["final_score"] >= 60).astype(int)
 df.to_csv("students.csv", index=False)
 print(df.head())
 print("Rows:", len(df), "| Pass rate:", round(df["passed"].mean() * 100, 1), "%")

@@ -85,8 +85,7 @@ def predict(row: dict) -> float:
 
 
 def grade(s: float) -> str:
-    return "A" if s >= 75 else "B" if s >= 60 else "C" if s >= 50 else "D" if s >= 40 else "F"
-
+    return "A" if s >= 80 else "B" if s >= 70 else "C" if s >= 60 else "D" if s >= 50 else "F"
 
 def styled(fig, height=380):
     fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
@@ -152,8 +151,8 @@ with tab1:
 
     pred = predict(row)
     percentile = (df["final_score"] < pred).mean() * 100
-    passed = pred >= 40
-    color = "#22c55e" if pred >= 60 else "#f59e0b" if pred >= 40 else "#ef4444"
+    passed = pred >= 60
+    color = "#22c55e" if pred >= 70 else "#f59e0b" if pred >= 60 else "#ef4444"
     prev_score = st.session_state.get("prev_score", 0.0)
     st.session_state["prev_score"] = pred
 
@@ -223,8 +222,8 @@ with tab1:
                                    name="This student",
                                    marker=dict(size=16, color="#22d3ee",
                                                line=dict(color="white", width=2))))
-        curve.add_hline(y=40, line_dash="dash", line_color="#ef4444",
-                        annotation_text="Pass mark (40)")
+        curve.add_hline(y=60, line_dash="dash", line_color="#ef4444",
+                        annotation_text="Pass mark (60)")
         curve.update_layout(xaxis_title="Study hours/day", yaxis_title="Predicted score",
                             yaxis_range=[0, 100])
         st.plotly_chart(styled(curve, 340), use_container_width=True)
