@@ -1,0 +1,20 @@
+{
+  "permutation_r2_drop": {
+    "extra_activities": 0.006,
+    "sleep_hours": 0.0223,
+    "assignments_done": 0.0492,
+    "attendance": 0.0998,
+    "mobile_hours": 0.126,
+    "study_hours": 0.633,
+    "previous_score": 0.8685
+  },
+  "points_per_unit": {
+    "study_hours": 3.126,
+    "attendance": 0.155,
+    "previous_score": 0.513,
+    "sleep_hours": 0.826,
+    "mobile_hours": -1.322,
+    "assignments_done": 0.106,
+    "extra_activities": 1.051
+  }
+}
