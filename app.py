@@ -1,14 +1,18 @@
+import json
+import os
+import joblib
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import LinearRegression, LogisticRegression
 
 st.set_page_config(page_title="StudyPilot Neon", page_icon="🎓", layout="wide",
                    initial_sidebar_state="collapsed")
 
+PASS_MARK = 60
 FEATURES = ["study_hours", "attendance", "previous_score", "sleep_hours",
             "mobile_hours", "assignments_done", "extra_activities"]
 LABELS = {"study_hours": "Study hours/day", "attendance": "Attendance %",
@@ -61,31 +65,75 @@ button[data-baseweb="tab"]:hover {transform: translateY(-2px);}
 """, unsafe_allow_html=True)
 
 
-# ---------- Data and model ----------
+# ---------- Data and the REAL saved models ----------
 @st.cache_data
 def load_data(file):
     return pd.read_csv(file)
 
 
 @st.cache_resource
-def get_model(data: pd.DataFrame):
-    # Placeholder model, replaced by the real compared models on Day 2.
-    return LinearRegression().fit(data[FEATURES], data["final_score"])
+def load_regressor():
+    try:
+        return joblib.load("model.joblib")
+    except Exception:
+        # Fallback if the saved file can't load (for example a version mismatch)
+        d = pd.read_csv("students.csv")
+        return LinearRegression().fit(d[FEATURES], d["final_score"])
+
+
+@st.cache_resource
+def load_classifier():
+    try:
+        return joblib.load("classifier.joblib")
+    except Exception:
+        d = pd.read_csv("students.csv")
+        return LogisticRegression(max_iter=2000, class_weight="balanced").fit(
+            d[FEATURES], d["passed"])
+
+
+@st.cache_data
+def load_json(path):
+    if os.path.exists(path):
+        with open(path) as f:
+            return json.load(f)
+    return None
 
 
 with st.expander("📂 Use your own data (optional)"):
     uploaded = st.file_uploader("Upload students CSV", type="csv")
 df = load_data(uploaded if uploaded else "students.csv")
-model = get_model(df)
+reg = load_regressor()
+clf = load_classifier()
 means = df[FEATURES].mean()
 
 
+def raw_predict(row: dict) -> float:
+    return float(reg.predict(pd.DataFrame([row])[FEATURES])[0])
+
+
 def predict(row: dict) -> float:
-    return float(np.clip(model.predict(pd.DataFrame([row])[FEATURES])[0], 0, 100))
+    return float(np.clip(raw_predict(row), 0, 100))
+
+
+def pass_probability(row: dict) -> float:
+    proba = clf.predict_proba(pd.DataFrame([row])[FEATURES])[0]
+    return float(proba[list(clf.classes_).index(1)])
+
+
+def contributions(row: dict) -> pd.Series:
+    """Points each factor adds or removes versus an average student.
+    Replace one factor at a time with the class average and see how the score moves.
+    For a linear model this equals SHAP: coefficient x (value - average)."""
+    base = raw_predict(row)
+    out = {}
+    for f in FEATURES:
+        out[LABELS[f]] = base - raw_predict({**row, f: means[f]})
+    return pd.Series(out)
 
 
 def grade(s: float) -> str:
     return "A" if s >= 80 else "B" if s >= 70 else "C" if s >= 60 else "D" if s >= 50 else "F"
+
 
 def styled(fig, height=380):
     fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
@@ -138,7 +186,8 @@ requestAnimationFrame(step);
 </script>"""
 
 
-tab1, tab2, tab3 = st.tabs(["🎯 Predictor", "⚖️ Compare students", "🏫 Class insights"])
+tab1, tab2, tab3, tab4 = st.tabs(
+    ["🎯 Predictor", "⚖️ Compare students", "🏫 Class insights", "🧠 Model"])
 
 # =====================================================================
 with tab1:
@@ -150,9 +199,10 @@ with tab1:
             row = student_form("one_", DEFAULT)
 
     pred = predict(row)
+    p_pass = pass_probability(row)
     percentile = (df["final_score"] < pred).mean() * 100
-    passed = pred >= 60
-    color = "#22c55e" if pred >= 70 else "#f59e0b" if pred >= 60 else "#ef4444"
+    passed = p_pass >= 0.5
+    color = "#22c55e" if pred >= 70 else "#f59e0b" if pred >= PASS_MARK else "#ef4444"
     prev_score = st.session_state.get("prev_score", 0.0)
     st.session_state["prev_score"] = pred
 
@@ -161,11 +211,11 @@ with tab1:
             components.html(score_ring(round(pred, 1), round(prev_score, 1), color), height=265)
             st.markdown(f'<div class="center"><span class="badge {"pass" if passed else "fail"}">'
                         f'{"PASS ✅" if passed else "AT RISK ⚠️"}</span></div>', unsafe_allow_html=True)
-            g1, g2 = st.columns(2)
+            g1, g2, g3 = st.columns(3)
             g1.metric("Grade", grade(pred))
-            g2.metric("Better than", f"{percentile:.0f}% of students")
+            g2.metric("Pass chance", f"{p_pass * 100:.0f}%")
+            g3.metric("Better than", f"{percentile:.0f}% of students")
 
-    # ---- Quick wins ----
     with st.container(border=True):
         st.subheader("⚡ Quick wins: what if this student…")
         tweaks = [
@@ -199,16 +249,17 @@ with tab1:
 
     with c2:
         with st.container(border=True):
-            st.subheader("What helps and what hurts")
-            contrib = pd.Series(model.coef_ * (pd.Series(row)[FEATURES] - means).values,
-                                index=[LABELS[f] for f in FEATURES]).sort_values()
+            st.subheader("Why this score? (points vs average student)")
+            contrib = contributions(row).sort_values()
             bar = px.bar(contrib, orientation="h",
                          color=contrib.gt(0).map({True: "Helps", False: "Hurts"}),
                          color_discrete_map={"Helps": "#22c55e", "Hurts": "#ef4444"},
-                         labels={"value": "Points vs average student", "index": ""})
+                         labels={"value": "Points added or removed", "index": ""})
             bar.update_layout(legend_title_text="")
             st.plotly_chart(styled(bar, 400), use_container_width=True)
-            st.caption("Placeholder explanation from a linear model. SHAP comes on Day 3.")
+            avg_score = raw_predict(means.to_dict())
+            st.caption(f"An average student scores about {avg_score:.1f}. Each bar shows how this "
+                       "student's habit moves the score up or down from there.")
 
     with st.container(border=True):
         st.subheader("📈 Score vs study hours for this student")
@@ -222,8 +273,8 @@ with tab1:
                                    name="This student",
                                    marker=dict(size=16, color="#22d3ee",
                                                line=dict(color="white", width=2))))
-        curve.add_hline(y=60, line_dash="dash", line_color="#ef4444",
-                        annotation_text="Pass mark (60)")
+        curve.add_hline(y=PASS_MARK, line_dash="dash", line_color="#ef4444",
+                        annotation_text=f"Pass mark ({PASS_MARK})")
         curve.update_layout(xaxis_title="Study hours/day", yaxis_title="Predicted score",
                             yaxis_range=[0, 100])
         st.plotly_chart(styled(curve, 340), use_container_width=True)
@@ -243,8 +294,8 @@ with tab2:
     pa, pb = predict(ra), predict(rb)
     with st.container(border=True):
         m1, m2, m3 = st.columns(3)
-        m1.metric("Student A", f"{pa:.1f}", grade(pa))
-        m2.metric("Student B", f"{pb:.1f}", grade(pb))
+        m1.metric("Student A", f"{pa:.1f}", f"{grade(pa)} | pass {pass_probability(ra) * 100:.0f}%")
+        m2.metric("Student B", f"{pb:.1f}", f"{grade(pb)} | pass {pass_probability(rb) * 100:.0f}%")
         m3.metric("Difference (B − A)", f"{pb - pa:+.1f} points")
 
         comp = pd.DataFrame({"Factor": [LABELS[f] for f in FEATURES],
@@ -303,3 +354,52 @@ with tab3:
     with st.expander("🗂️ View data"):
         st.dataframe(df)
         st.download_button("⬇️ Download CSV", df.to_csv(index=False), "students.csv", "text/csv")
+
+# =====================================================================
+with tab4:
+    metrics = load_json("metrics.json")
+    importance = load_json("importance.json")
+
+    st.subheader("How the models were trained and tested")
+    if metrics:
+        a, b = st.columns(2, gap="large")
+        with a:
+            with st.container(border=True):
+                st.markdown(f"**Score prediction** (best: {metrics['regression_best']})")
+                reg_tbl = pd.DataFrame(metrics["regression"]).T.rename(
+                    columns={"mae": "MAE (marks)", "r2": "R²"})
+                st.dataframe(reg_tbl)
+                st.caption("MAE = average error in marks. R² = share of score variation explained. "
+                           "The baseline always predicts the average.")
+        with b:
+            with st.container(border=True):
+                st.markdown(f"**Pass / fail** (best: {metrics['classification_best']})")
+                clf_tbl = pd.DataFrame(metrics["classification"]).T.rename(columns={
+                    "accuracy": "Accuracy", "fail_precision": "Fail precision",
+                    "fail_recall": "Fail recall", "fail_f1": "Fail F1"})
+                st.dataframe(clf_tbl)
+                st.caption(f"Always guessing the majority class scores "
+                           f"{metrics['majority_baseline_accuracy'] * 100:.0f}% accuracy, "
+                           "so a useful classifier must beat that.")
+    else:
+        st.info("metrics.json not found. Run train.py first.")
+
+    if importance:
+        with st.container(border=True):
+            st.markdown("**Which factors matter most?** (drop in R² when the factor is shuffled)")
+            imp = pd.Series(importance["permutation_r2_drop"]).sort_values()
+            imp.index = [LABELS.get(i, i) for i in imp.index]
+            st.plotly_chart(styled(px.bar(imp, orientation="h",
+                                          labels={"value": "Importance", "index": ""},
+                                          color=imp.values, color_continuous_scale="Purples"), 360),
+                            use_container_width=True)
+
+    if os.path.exists("shap_summary.png"):
+        with st.container(border=True):
+            st.markdown("**SHAP summary:** each dot is a student. Right of zero means the factor "
+                        "pushed the score up.")
+            st.image("shap_summary.png")
+
+    st.warning("⚠️ **Synthetic data.** The scores are generated from a formula plus random noise, "
+               "so these results show the pipeline works, not that it predicts real students. "
+               "Importance also shows what the model relies on, not what causes scores.")
